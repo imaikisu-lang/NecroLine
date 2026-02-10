@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>NecroLine - Minimal MVP</title>
+    <style>
+        body { background: #1a1a1a; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+        canvas { background: #222; border: 2px solid #444; cursor: crosshair; }
+        #ui { position: absolute; top: 10px; left: 10px; pointer-events: none; }
+        #level-up { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+                    background: rgba(0,0,0,0.9); padding: 20px; border: 2px solid gold; text-align: center; pointer-events: all; }
+        .card { display: inline-block; width: 120px; padding: 10px; margin: 10px; background: #444; border: 1px solid #fff; cursor: pointer; }
+        .card:hover { background: #666; }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div>Mana: <span id="mana">0</span> | Exp: <span id="exp">0</span> / <span id="nextExp">50</span></div>
+        <div>Level: <span id="level">1</span></div>
+    </div>
+    <div id="level-up">
+        <h2>LEVEL UP! - Choose a Card</h2>
+        <div id="card-container"></div>
+    </div>
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const manaEl = document.getElementById('mana');
+const expEl = document.getElementById('exp');
+const nextExpEl = document.getElementById('nextExp');
+const levelEl = document.getElementById('level');
+const lvUpDiv = document.getElementById('level-up');
+
+// ゲーム状態
+let state = {
+    mana: 0, exp: 0, nextExp: 50, level: 1,
+    units: [], enemies: [], bullets: [],
+    lastEnemySpawn: 0, isPaused: false,
+    fireRate: 1000, // 攻撃間隔(ms)
+    bulletPower: 10
+};
+
+// ユニット定義
+class Unit {
+    constructor(x, y) {
+        this.x = x; this.y = y; this.lastFire = 0;
+    }
+    draw() {
+        ctx.fillStyle = '#44ff44';
+        ctx.fillRect(this.x - 15, this.y - 15, 30, 30);
+    }
+}
+
+// 敵定義
+class Enemy {
+    constructor() {
+        this.x = canvas.width;
+        this.y = Math.floor(Math.random() * 3) * 100 + 100;
+        this.hp = 20 + (state.level * 5);
+        this.speed = 0.5 + Math.random() * 0.5;
+    }
+    update() { this.x -= this.speed; }
+    draw() {
+        ctx.fillStyle = '#ff4444';
+        ctx.beginPath(); ctx.arc(this.x, this.y, 15, 0, Math.PI*2); ctx.fill();
+    }
+}
+
+// クリックでユニット配置
+canvas.addEventListener('click', (e) => {
+    if (state.mana >= 10) {
+        const rect = canvas.getBoundingClientRect();
+        const y = Math.round((e.clientY - rect.top - 50) / 100) * 100 + 100;
+        state.units.push(new Unit(50, y));
+        state.mana -= 10;
+    }
+});
+
+function spawnEnemy() {
+    if (Date.now() - state.lastEnemySpawn > 2000 / (1 + state.level * 0.2)) {
+        state.enemies.push(new Enemy());
+        state.lastEnemySpawn = Date.now();
+    }
+}
+
+function showLevelUp() {
+    state.isPaused = true;
+    lvUpDiv.style.display = 'block';
+    const container = document.getElementById('card-container');
+    container.innerHTML = '';
+    
+    const options = [
+        { name: 'Rapid Fire', effect: () => state.fireRate *= 0.8 },
+        { name: 'Power Up', effect: () => state.bulletPower += 5 },
+        { name: 'Mana Gain', effect: () => state.mana += 20 }
+    ];
+
+    options.forEach(opt => {
+        const d = document.createElement('div');
+        d.className = 'card';
+        d.innerHTML = `<b>${opt.name}</b>`;
+        d.onclick = () => {
+            opt.effect();
+            state.isPaused = false;
+            lvUpDiv.style.display = 'none';
+        };
+        container.appendChild(d);
+    });
+}
+
+function update() {
+    if (state.isPaused) return;
+
+    state.mana += 0.02; // 時間経過でマナ回復
+    spawnEnemy();
+
+    // ユニットの自動攻撃
+    state.units.forEach(u => {
+        if (Date.now() - u.lastFire > state.fireRate) {
+            state.bullets.push({x: u.x, y: u.y, speed: 5});
+            u.lastFire = Date.now();
+        }
+    });
+
+    // 弾の移動
+    state.bullets.forEach((b, i) => {
+        b.x += b.speed;
+        if (b.x > canvas.width) state.bullets.splice(i, 1);
+    });
+
+    // 敵の移動と当たり判定
+    state.enemies.forEach((e, ei) => {
+        e.update();
+        state.bullets.forEach((b, bi) => {
+            const dist = Math.hypot(e.x - b.x, e.y - b.y);
+            if (dist < 20) {
+                e.hp -= state.bulletPower;
+                state.bullets.splice(bi, 1);
+                if (e.hp <= 0) {
+                    state.enemies.splice(ei, 1);
+                    state.exp += 10;
+                }
+            }
+        });
+        if (e.x < 0) { /* ゲームオーバー処理(省略) */ }
+    });
+
+    // レベルアップチェック
+    if (state.exp >= state.nextExp) {
+        state.level++;
+        state.exp = 0;
+        state.nextExp *= 1.5;
+        showLevelUp();
+    }
+
+    // UI更新
+    manaEl.innerText = Math.floor(state.mana);
+    expEl.innerText = state.exp;
+    nextExpEl.innerText = Math.floor(state.nextExp);
+    levelEl.innerText = state.level;
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // レーン描画
+    ctx.strokeStyle = '#333';
+    for(let i=0; i<3; i++) ctx.strokeRect(0, i*100+50, canvas.width, 100);
+
+    state.units.forEach(u => u.draw());
+    state.enemies.forEach(e => e.draw());
+    ctx.fillStyle = 'yellow';
+    state.bullets.forEach(b => ctx.fillRect(b.x, b.y-2, 10, 4));
+
+    requestAnimationFrame(() => { update(); draw(); });
+}
+
+draw();
+</script>
+</body>
+</html>
